@@ -228,6 +228,30 @@
       "destination": "https://palettetown-backend.vercel.app/trainer-avatars/:path*"
     },
     {
+      "source": "/etbs/:path*",
+      "destination": "/api/backend-proxy.js?path=etbs/:path*"
+    },
+    {
+      "source": "/minitins/:path*",
+      "destination": "/api/backend-proxy.js?path=minitins/:path*"
+    },
+    {
+      "source": "/booster-pack-art/:path*",
+      "destination": "/api/backend-proxy.js?path=booster-pack-art/:path*"
+    },
+    {
+      "source": "/pokemon-sprites/:path*",
+      "destination": "/api/backend-proxy.js?path=pokemon-sprites/:path*"
+    },
+    {
+      "source": "/set-symbols/:path*",
+      "destination": "/api/backend-proxy.js?path=set-symbols/:path*"
+    },
+    {
+      "source": "/trainer-share-card.svg",
+      "destination": "/api/backend-proxy.js?path=trainer-share-card.svg"
+    },
+    {
       "source": "/api/proxy/:path*",
       "destination": "/api/backend-proxy.js?path=api/proxy/:path*"
     },
