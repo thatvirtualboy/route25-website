@@ -190,7 +190,9 @@ function createLocalServer() {
         await sitemapSets(req, res);
         return;
       }
-      if (url.pathname.startsWith("/api/proxy/") || url.pathname.startsWith("/api/__proxy/") || url.pathname.startsWith("/card-images/") || url.pathname.startsWith("/set-logos/") || url.pathname.startsWith("/trainer-avatars/")) {
+      if (["/api/proxy/", "/api/__proxy/", "/card-images/", "/set-logos/", "/trainer-avatars/",
+        "/etbs/", "/minitins/", "/booster-pack-art/", "/pokemon-sprites/", "/set-symbols/"]
+        .some((prefix) => url.pathname.startsWith(prefix)) || url.pathname === "/trainer-share-card.svg") {
         await proxyBackend(url.pathname, url.search, res);
         return;
       }
