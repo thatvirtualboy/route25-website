@@ -1,6 +1,6 @@
 # Card OG JPEG review
 
-Measured December 9, 2026 against `origin/main` at `f2bc187`. No deployment, cache purge, or bot-rule change was performed.
+Measured December 9, 2026 against `origin/main` at `f2bc187` during the initial review, before deployment was authorized. No cache purge or bot-rule change was performed.
 
 ## Change and share links
 
@@ -92,4 +92,4 @@ Crawler-UA probes do not prove behavior from a platform's own network or its cac
 - `npm run verify:production`: passed (local production-contract check, not a deployment).
 - `git diff --check`: passed.
 - No dependencies or image dimensions changed.
-- `vercel.json` disables Git deployments only for `codex/card-og-jpeg` so the requested review PR does not launch a preview deployment. Other branches keep their existing behavior. This can be removed when a deployment of this review branch is explicitly authorized. See [Vercel's branch deployment configuration](https://vercel.com/docs/project-configuration/git-configuration#git.deploymentenabled).
+- The initial draft disabled Git deployments only for `codex/card-og-jpeg`. After the requester authorized review, verification, and deployment, that temporary branch guard was removed; `vercel.json` is unchanged from the release base. Post-deployment evidence is recorded in the PR description.
