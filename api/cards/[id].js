@@ -15,7 +15,7 @@ const EBAY_CAMPAIGN_ID = "5339132958";
 const TCGPLAYER_PROMOTION_URL = "https://partner.tcgplayer.com/c/6678178/1780961/21018";
 const TCGPLAYER_SEARCH_API_URL = "https://mp-search-api.tcgplayer.com/v1/search/request";
 const APP_STORE_ID = "6755665546";
-const SOCIAL_PREVIEW_VERSION = "2";
+const SOCIAL_PREVIEW_VERSION = "3";
 const { route25ImageUrl } = require("../../lib/route25-image-url");
 const { canonicalCardId, canonicalCardSetId } = require("../../lib/card-set-id");
 const { isPokemonTcgPocket, isPokemonTcgPocketCardId } = require("../../lib/card-product");
@@ -179,7 +179,11 @@ function socialShareParam(query = {}) {
 function cardSocialImageUrl(req, cardId) {
   const url = new URL("/api/cards/og", requestOrigin(req));
   url.searchParams.set("id", cardId);
-  url.searchParams.set("v", socialShareParam(req.query) || SOCIAL_PREVIEW_VERSION);
+  // Keep the renderer version independent of legacy share/preview/v tokens so
+  // old share links cannot reuse a cached image from a previous encoding.
+  url.searchParams.set("v", SOCIAL_PREVIEW_VERSION);
+  const shareToken = socialShareParam(req.query);
+  if (shareToken) url.searchParams.set("share", shareToken);
   if (req.query?.variant) url.searchParams.set("variant", String(req.query.variant));
   return url.href;
 }
@@ -1249,7 +1253,7 @@ function renderCardPage(card, req, options = {}) {
   <meta property="og:url" content="${escapeHtml(pageUrl)}" />
   <meta property="og:image" content="${escapeHtml(socialImage)}" />
   <meta property="og:image:secure_url" content="${escapeHtml(socialImage)}" />
-  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:type" content="image/jpeg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />

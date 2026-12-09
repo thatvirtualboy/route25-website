@@ -354,15 +354,18 @@ module.exports = async (req, res) => {
       height: 630,
       fonts: await socialFonts(req)
     });
-    const arrayBuffer = await image.arrayBuffer();
+    // Preserve colored lettering and fine card art without chroma subsampling.
+    const jpeg = await sharp(Buffer.from(await image.arrayBuffer()))
+      .jpeg({ quality: 92, chromaSubsampling: "4:4:4" })
+      .toBuffer();
 
     res.statusCode = 200;
-    res.setHeader("content-type", "image/png");
+    res.setHeader("content-type", "image/jpeg");
     res.setHeader("server-timing", timings.join(", "));
     res.setHeader("cache-control", "public, max-age=0, must-revalidate");
     res.setHeader("cdn-cache-control", "public, s-maxage=86400, stale-while-revalidate=604800");
     res.setHeader("vercel-cdn-cache-control", "public, s-maxage=86400, stale-while-revalidate=604800");
-    res.end(Buffer.from(arrayBuffer));
+    res.end(jpeg);
   } catch (error) {
     console.error(error);
     res.statusCode = 500;
