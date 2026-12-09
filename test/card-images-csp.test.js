@@ -248,7 +248,7 @@ test("clean physical card URLs render complete card details", async () => {
     assert.match(requestedUrls[0], /palettetown-backend\.vercel\.app\/api\/tcg\/cards/);
     assert.match(res.body, /rel="canonical" href="https:\/\/127\.0\.0\.1:3000\/cards\/base1-44"/);
     assert.doesNotMatch(res.body, /rel="canonical"[^>]+share=/);
-    assert.match(res.body, /api\/cards\/og\?id=base1-44&amp;v=seo-preview/);
+    assert.match(res.body, /api\/cards\/og\?id=base1-44&amp;v=3&amp;share=seo-preview/);
     assert.match(res.body, /class="card-art" src="https:\/\/images\.pokemontcg\.io\/base1\/44(?:_hires)?\.png"/);
     assert.match(res.body, /Leech Seed/);
     assert.match(res.body, /Mitsuhiro Arita/);
