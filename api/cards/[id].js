@@ -840,12 +840,8 @@ function formatCardNumber(card) {
 
 function detailRows(card, options = {}) {
   const cardNumber = formatCardNumber(card);
-  const variantQuote = variantPricingQuote(options.selectedVariant);
-  const tcgcsvValue = variantQuote
-    ? formatCurrency(variantQuote.amount, variantQuote.currencyCode)
-    : options.tcgcsvQuote
-      ? formatCurrency(options.tcgcsvQuote.amount, options.tcgcsvQuote.currencyCode)
-      : "";
+  const variantQuote = options.enableAsyncPricing === true ? variantPricingQuote(options.selectedVariant) : null;
+  const tcgcsvValue = variantQuote ? formatCurrency(variantQuote.amount, variantQuote.currencyCode) : "";
   const showAsyncPrice = options.enableAsyncPricing === true;
   const rows = [
     ["Set", card?.set?.name || card?.set?.id],
@@ -866,7 +862,7 @@ function detailRows(card, options = {}) {
       <dd>${label === "Variant"
         ? `<span id="selected-variant-label">${escapeHtml(value)}</span>`
         : label === "Estimated Value"
-          ? `<span id="selected-variant-price" aria-live="polite" aria-busy="${value === "Loading..." ? "true" : "false"}">${value === "Loading..."
+          ? `<span id="selected-variant-price" aria-live="polite" aria-busy="${value === "Loading..." ? "true" : "false"}"${variantQuote ? ` title="Updated ${escapeHtml(variantQuote.updatedAt.slice(0, 10))} UTC"` : ""}>${value === "Loading..."
             ? '<span class="price-loading"><span class="price-spinner" aria-hidden="true"></span><span>Loading price</span></span>'
             : escapeHtml(value)}</span>`
         : linkUrl
@@ -1030,7 +1026,8 @@ function variantsFromTcgplayerPrices(card) {
       size: "standard",
       isDefault: config.isDefault,
       pricing: {
-        marketUsd: price,
+        // Preserve known finishes, but do not present a low/mid listing as market value.
+        marketUsd: Number(prices[config.key]?.market ?? prices[config.key]?.marketPrice) || undefined,
         updatedAt: typeof card?.tcgplayer?.updatedAt === "string" ? card.tcgplayer.updatedAt : undefined,
       },
     }];
@@ -1056,23 +1053,44 @@ function selectedVariant(card, req) {
   return variants.find((variant) => variant.isDefault === true) || variants[0];
 }
 
-function variantPricingQuote(variant) {
-  const marketUsd = Number(variant?.pricing?.marketUsd);
-  if (!Number.isFinite(marketUsd) || marketUsd <= 0) return null;
-  return {
-    amount: marketUsd,
-    currencyCode: "USD"
-  };
+// TCGCSV publishes daily; tolerate one missed refresh, not months-old catalog data.
+function freshPriceTimestamp(value, now = Date.now()) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const text = value.trim();
+  // Provider source timestamps without a zone are UTC, not the viewer's local zone.
+  const timestamp = Date.parse(/T/.test(text) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(text) ? text + "Z" : text);
+  if (!Number.isFinite(timestamp) || timestamp > now + 5 * 60 * 1000 || now - timestamp > 48 * 60 * 60 * 1000) return null;
+  return new Date(timestamp).toISOString();
 }
 
-function variantChips(card, selected, fallbackQuote) {
+function variantPricingQuote(variant) {
+  const marketUsd = Number(variant?.pricing?.marketUsd);
+  const updatedAt = freshPriceTimestamp(variant?.pricing?.updatedAt);
+  if (!Number.isFinite(marketUsd) || marketUsd <= 0 || !updatedAt) return null;
+  return { amount: marketUsd, currencyCode: "USD", updatedAt };
+}
+
+// Never substitute a base-card quote for a selected finish or a different printing.
+function priceMatchesRequest(quotedId, requestId) {
+  const actual = String(quotedId || "").trim().toLowerCase();
+  const desired = String(requestId || "").trim().toLowerCase();
+  if (!actual || !desired) return false;
+  if (actual === desired) return true;
+  // A card without known variants may resolve to that same card's default finish.
+  if (!desired.includes(":")) return actual.startsWith(desired + ":");
+  // Legacy provider finish spellings only; no stamps or product-SKU substitutions.
+  const normalize = (id) => id.replace(/:(holofoil|holo)$/,":holo")
+    .replace(/:(reverse-holofoil|reverse-holo|reverse_holo)$/,":reverse-holo");
+  return normalize(actual) === normalize(desired);
+}
+
+function variantChips(card, selected) {
   const variants = cardVariants(card);
   if (!variants.length) return "";
-  const fallbackPrice = fallbackQuote ? formatCurrency(fallbackQuote.amount, fallbackQuote.currencyCode) : "";
   const chips = variants.map((variant) => {
     const isSelected = selected && variant.id === selected.id;
-    const price = variantPricingQuote(variant);
-    const formattedPrice = price ? formatCurrency(price.amount, price.currencyCode) : fallbackPrice;
+    const price = catalogRegion(card?.set?.id) === "cn" ? null : variantPricingQuote(variant);
+    const formattedPrice = price ? formatCurrency(price.amount, price.currencyCode) : "";
     const productId = variant?.sourceRefs?.tcgplayerProductId || "";
     const affiliateUrl = productId ? tcgplayerAffiliateUrl(card, variant) : "";
     return `<button
@@ -1081,6 +1099,7 @@ function variantChips(card, selected, fallbackQuote) {
       data-variant-id="${escapeHtml(variant.id)}"
       data-variant-label="${escapeHtml(variant.label)}"
       data-variant-price="${escapeHtml(formattedPrice)}"
+      data-variant-price-updated-at="${escapeHtml(price?.updatedAt || "")}"
       ${catalogRegion(card?.set?.id) === "cn" ? `data-card-image="${escapeHtml(variant.sourceRefs?.imageUrl || card.images?.large || "")}"` : ""}
       data-tcgplayer-product-id="${escapeHtml(productId)}"
       data-tcgplayer-affiliate-url="${escapeHtml(affiliateUrl)}"
@@ -1100,13 +1119,10 @@ function variantScript(cardId) {
       const variantPrice = document.getElementById("selected-variant-price");
       const tcgplayerLink = document.querySelector("[data-tcgplayer-affiliate-link]");
       const promotionUrl = ${JSON.stringify(TCGPLAYER_PROMOTION_URL)};
-      const needsPricingFetch = variantPrice ? (chips.length
-        ? chips.some((chip) => !chip.dataset.variantPrice)
-        : (!variantPrice.textContent || /loading/i.test(variantPrice.textContent))) : false;
-      const initialPrice = variantPrice && !/loading/i.test(variantPrice.textContent) ? (variantPrice.textContent || "") : "";
+      const freshPriceTimestamp = ${freshPriceTimestamp.toString()};
+      const priceMatchesRequest = ${priceMatchesRequest.toString()};
       const priceCache = new Map();
       const runAfterPaint = (callback) => {
-        if (!needsPricingFetch) return;
         window.requestAnimationFrame(() => window.requestAnimationFrame(callback));
       };
       const formatUsd = (amount) => {
@@ -1118,43 +1134,53 @@ function variantScript(cardId) {
           return "$" + value.toFixed(2);
         }
       };
-      const fetchPrice = async (id) => {
-        if (!id) return "";
+      const fetchPrice = (id) => {
+        if (!id) return Promise.resolve(null);
         if (priceCache.has(id)) return priceCache.get(id);
-        try {
-          const response = await fetch("/api/__proxy/api/pricing/" + encodeURIComponent(id), { headers: { accept: "application/json" } });
-          const payload = await response.json();
-          const formatted = payload && payload.ok && payload.data ? formatUsd(payload.data.marketUsd || payload.data.marketEur) : "";
-          priceCache.set(id, formatted);
-          return formatted;
-        } catch {
-          priceCache.set(id, "");
-          return "";
-        }
+        // Cache in-flight requests too: switching away and back must not duplicate calls.
+        const request = (async () => {
+          try {
+            const response = await fetch("/api/__proxy/api/pricing/" + encodeURIComponent(id), { headers: { accept: "application/json" } });
+            if (!response.ok) return null;
+            const payload = await response.json();
+            const data = payload && payload.ok && payload.data;
+            const updatedAt = freshPriceTimestamp(data?.updatedAt);
+            if (!data || !updatedAt || data.currencyCode !== "USD" || !priceMatchesRequest(data.id, id)) return null;
+            const formatted = formatUsd(data.marketUsd);
+            return formatted ? { formatted, updatedAt } : null;
+          } catch {
+            return null;
+          }
+        })();
+        priceCache.set(id, request);
+        return request;
       };
-      const hydrateChipPrice = async (chip) => {
-        if (chip.dataset.variantPrice) return chip.dataset.variantPrice;
-        const variantId = chip.dataset.variantId || "";
-        const exact = await fetchPrice(variantId);
-        const fallback = exact || await fetchPrice(cardId);
-        chip.dataset.variantPrice = fallback;
-        return fallback;
+      const catalogChipQuote = (chip) => {
+        const updatedAt = freshPriceTimestamp(chip.dataset.variantPriceUpdatedAt);
+        return updatedAt && chip.dataset.variantPrice ? { formatted: chip.dataset.variantPrice, updatedAt } : null;
       };
-      const setPriceForChip = async (chip, loadingText) => {
+      const showPrice = (quote, loading = false) => {
         if (!variantPrice) return;
-        const existing = chip.dataset.variantPrice || "";
+        variantPrice.textContent = loading ? "Loading..." : quote?.formatted || "Price unavailable";
+        variantPrice.setAttribute("aria-busy", String(loading));
+        if (quote?.updatedAt && !loading) variantPrice.setAttribute("title", "Updated " + quote.updatedAt.slice(0, 10) + " UTC");
+        else variantPrice.removeAttribute("title");
+      };
+      const setPriceForChip = async (chip) => {
+        if (!variantPrice) return;
+        const existing = catalogChipQuote(chip);
         if (existing) {
-          variantPrice.textContent = existing;
-          variantPrice.setAttribute("aria-busy", "false");
+          showPrice(existing);
           return;
         }
-        variantPrice.textContent = loadingText || "Loading...";
-        variantPrice.setAttribute("aria-busy", "true");
-        const hydrated = await hydrateChipPrice(chip);
-        if (chip.classList.contains("active")) {
-          variantPrice.textContent = hydrated || "Price unavailable";
-          variantPrice.setAttribute("aria-busy", "false");
+        showPrice(null, true);
+        const fetched = await fetchPrice(chip.dataset.variantId);
+        const quote = fetched && freshPriceTimestamp(fetched.updatedAt) ? fetched : null;
+        if (quote) {
+          chip.dataset.variantPrice = quote.formatted;
+          chip.dataset.variantPriceUpdatedAt = quote.updatedAt;
         }
+        if (chip.classList.contains("active")) showPrice(quote);
       };
       const affiliateUrl = (productId) => {
         if (!productId) return "";
@@ -1170,12 +1196,7 @@ function variantScript(cardId) {
         if (next) tcgplayerLink.href = next;
       };
       if (!chips.length || !variantLabel) {
-        if (variantPrice && needsPricingFetch) {
-          runAfterPaint(() => fetchPrice(cardId).then((price) => {
-            variantPrice.textContent = price || "Price unavailable";
-            variantPrice.setAttribute("aria-busy", "false");
-          }));
-        }
+        if (variantPrice) runAfterPaint(() => fetchPrice(cardId).then((quote) => showPrice(quote)));
         return;
       }
       for (const chip of chips) {
@@ -1187,20 +1208,20 @@ function variantScript(cardId) {
           variantLabel.textContent = chip.dataset.variantLabel || "";
           const art = document.querySelector(".card-art");
           if (art && chip.dataset.cardImage) art.src = chip.dataset.cardImage;
-          setPriceForChip(chip, initialPrice || "Loading...");
+          setPriceForChip(chip);
           setTcgplayerLinkForChip(chip);
           const url = new URL(window.location.href);
           url.searchParams.set("variant", chip.dataset.variantId || "");
           window.history.replaceState({}, "", url);
         });
-        if (needsPricingFetch) {
-          chip.addEventListener("mouseover", () => { hydrateChipPrice(chip); }, { once: true });
-          chip.addEventListener("focus", () => { hydrateChipPrice(chip); }, { once: true });
-        }
       }
       const active = chips.find((chip) => chip.classList.contains("active")) || chips[0];
-      if (needsPricingFetch && active && !active.dataset.variantPrice) {
-        runAfterPaint(() => setPriceForChip(active, initialPrice || "Loading..."));
+      if (variantPrice && active && !catalogChipQuote(active)) {
+        // Cached HTML can age after rendering. Clear its estimate before fetching.
+        showPrice(null, true);
+        runAfterPaint(() => {
+          if (active.classList.contains("active")) setPriceForChip(active);
+        });
       }
     })();
   </script>`;
@@ -1643,8 +1664,8 @@ function renderCardPage(card, req, options = {}) {
         </div>
         <h1>${escapeHtml(card.name)}</h1>
         <p class="card-meta-line">${escapeHtml([typeText, card?.rarity, setCardNumber ? `Card ${setCardNumber}` : null].filter(Boolean).join(" | "))}</p>
-        ${variantChips(card, selected, options.tcgcsvQuote)}
-        <dl class="detail-list">${detailRows(card, { tcgcsvQuote: options.tcgcsvQuote, ebayUrl, tcgplayerUrl, selectedVariant: selected, enableAsyncPricing: catalogRegion(browseSetId) !== "cn" })}</dl>
+        ${variantChips(card, selected)}
+        <dl class="detail-list">${detailRows(card, { ebayUrl, tcgplayerUrl, selectedVariant: selected, enableAsyncPricing: catalogRegion(browseSetId) !== "cn" })}</dl>
         <p class="affiliate-disclosure" id="ebay-affiliate-disclosure">Route 25 contains eBay affiliate links. As an eBay Partner Network affiliate, we earn commissions from qualifying purchases.</p>
         ${catalogRegion(browseSetId) === "cn" ? SOURCE : ""}
         ${flavorText}
